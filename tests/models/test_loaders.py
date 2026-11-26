@@ -291,3 +291,19 @@ def test_load_from_pretrained_nested_backbone_of_same_class(tmp_path):
     # Check if backbone weights are the same
     for p1, p2 in zip(model.backbone.parameters(), backbone.backbone.parameters()):
         assert torch.allclose(p1, p2), "Weights are different!"
+
+
+@pytest.mark.parametrize("use_extractor", [False, True])
+def test_from_model(tmp_path, use_extractor):
+    # The whole model (not only its state_dict) is saved to the file
+    model_file = tmp_path / "model.pt"
+    model = torch.nn.Sequential(torch.nn.Linear(8, 4), torch.nn.Linear(4, 2))
+    torch.save(model, model_file)
+
+    extractor = (lambda m: m[0]) if use_extractor else None
+    expected = model[0] if use_extractor else model
+
+    loaded = FromModel(model_file, extractor=extractor)
+
+    x = torch.rand(3, 8)
+    assert torch.allclose(loaded(x), expected(x))
