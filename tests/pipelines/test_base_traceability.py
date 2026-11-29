@@ -1,6 +1,7 @@
 """Tests for the traceability of the runs saved by `Pipeline`: the seed that is
 effectively used and the git information of the code that was executed."""
 
+import git
 import lightning as L
 import pytest
 import torch
@@ -53,3 +54,51 @@ def test_status_file_records_effective_seed(tmp_path):
 
     assert status["pipeline"]["seed"] == pipeline.seed
     assert isinstance(status["pipeline"]["seed"], int)
+
+
+# ------------------------------- git -----------------------------------------
+
+
+@pytest.fixture
+def repo(tmp_path, monkeypatch):
+    """Git repository with a single commit. The working directory is moved
+    into it, because `system_info` looks for the repository from there."""
+    monkeypatch.chdir(tmp_path)
+    repo = git.Repo.init(tmp_path)
+    actor = git.Actor("Test", "test@example.com")
+    repo.index.commit("first commit", author=actor, committer=actor)
+    return repo
+
+
+def test_git_info_on_branch(repo):
+    info = Pipeline().system_info["git"]
+
+    assert info["branch"] == repo.active_branch.name
+    assert info["commit"] == repo.head.commit.hexsha
+
+
+def test_git_info_keeps_commit_with_detached_head(repo):
+    commit = repo.head.commit.hexsha
+    repo.git.checkout(commit)
+    assert repo.head.is_detached
+
+    info = Pipeline().system_info["git"]
+
+    assert info["commit"] == commit
+    assert info["branch"] is None
+    assert info["author"] == "Test"
+
+
+def test_git_info_empty_outside_repository(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    # Do not look for a repository in the parents of the temporary directory
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path.parent))
+
+    assert Pipeline().system_info["git"] == {}
+
+
+def test_git_info_empty_for_repository_without_commits(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    git.Repo.init(tmp_path)
+
+    assert Pipeline().system_info["git"] == {}

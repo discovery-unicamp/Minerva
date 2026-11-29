@@ -222,15 +222,22 @@ class Pipeline(HyperparametersMixin):
         # ---------- Add git information ----------
         try:
             repo = git.Repo(search_parent_directories=True)
+            commit = repo.head.commit
             git_info = {
-                "branch": repo.active_branch.name,
-                "commit": repo.head.commit.hexsha,
-                "commit_time": repo.head.commit.committed_date,
-                "commit_message": repo.head.commit.message,
-                "author": repo.head.commit.author.name,
-                "author_email": repo.head.commit.author.email,
+                # With a detached HEAD (e.g. CI, checkout of a commit) there is
+                # no active branch, but the commit is still known.
+                "branch": None if repo.head.is_detached else repo.active_branch.name,
+                "commit": commit.hexsha,
+                "commit_time": commit.committed_date,
+                "commit_message": commit.message,
+                "author": commit.author.name,
+                "author_email": commit.author.email,
             }
-        except:
+        except (git.InvalidGitRepositoryError, git.NoSuchPathError):
+            # Not inside a git repository
+            git_info = {}
+        except ValueError:
+            # Repository without commits yet
             git_info = {}
         d["git"] = git_info
 
