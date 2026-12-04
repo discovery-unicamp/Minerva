@@ -7,6 +7,7 @@ from abc import abstractmethod
 from datetime import datetime
 from functools import cached_property
 from pathlib import Path
+from random import SystemRandom
 from time import time
 from typing import Any, Dict, List, Optional, Union
 from uuid import uuid4
@@ -72,11 +73,13 @@ class Pipeline(HyperparametersMixin):
             be saved in the working directory with the name
             `run_{pipeline_id}.yaml`. By default False.
         seed : Optional[int], optional
-            Seed to be used by the pipeline. If None, a random seed is generated
-            and used. By default None.
+            Seed to be used by the pipeline. If None, a random seed (32 bits)
+            is generated and used. The seed that is effectively used is
+            available at the `seed` attribute and is saved in the pipeline
+            information of the run status file. By default None.
         """
         self._initialize_vars()
-        self.seed = seed or self._generate_seed()
+        self.seed = seed if seed is not None else self._generate_seed()
         self._pipeline_id = datetime.now().strftime("%Y-%m-%d-%H-%M-%S") + str(
             uuid4().hex[:8]
         )
@@ -85,7 +88,6 @@ class Pipeline(HyperparametersMixin):
         self._cached_run_status = []
         # Log dir (set as property)
         self.log_dir = log_dir or Path.cwd()
-        self.seed = seed
         # Hyperparameters
         ignore = ignore or []
         if isinstance(ignore, str):
@@ -94,8 +96,14 @@ class Pipeline(HyperparametersMixin):
         self.save_hyperparameters(ignore=ignore)
 
     def _generate_seed(self) -> int:
-        seed = int(time() * 1000000)  # Using microseconds for higher precision
-        return seed
+        """Generate a random seed that is valid for `lightning.seed_everything`.
+
+        Returns
+        -------
+        int
+            A random seed in the range [0, 2**32).
+        """
+        return SystemRandom().randrange(2**32)
 
     def _initialize_vars(self):
         """Initialize the internal variables of the pipeline. This method is
@@ -162,11 +170,11 @@ class Pipeline(HyperparametersMixin):
     def pipeline_info(self) -> Dict[str, Union[str, float, int]]:
         """Return default information about the pipeline. This information
         includes the class name, the creation time, the pipeline ID, the working
-        directory, and the number of runs.
+        directory, the number of runs and the seed that is effectively used.
 
         Returns
         -------
-        Dict[str, str]
+        Dict[str, Union[str, float, int]]
             The dictionary with the pipeline information
         """
         return {
@@ -175,6 +183,7 @@ class Pipeline(HyperparametersMixin):
             "pipeline_id": self.pipeline_id,
             "log_dir": str(self.log_dir),
             "run_count": self._run_count,
+            "seed": self.seed,
         }
 
     @property
@@ -213,15 +222,22 @@ class Pipeline(HyperparametersMixin):
         # ---------- Add git information ----------
         try:
             repo = git.Repo(search_parent_directories=True)
+            commit = repo.head.commit
             git_info = {
-                "branch": repo.active_branch.name,
-                "commit": repo.head.commit.hexsha,
-                "commit_time": repo.head.commit.committed_date,
-                "commit_message": repo.head.commit.message,
-                "author": repo.head.commit.author.name,
-                "author_email": repo.head.commit.author.email,
+                # With a detached HEAD (e.g. CI, checkout of a commit) there is
+                # no active branch, but the commit is still known.
+                "branch": None if repo.head.is_detached else repo.active_branch.name,
+                "commit": commit.hexsha,
+                "commit_time": commit.committed_date,
+                "commit_message": commit.message,
+                "author": commit.author.name,
+                "author_email": commit.author.email,
             }
-        except:
+        except (git.InvalidGitRepositoryError, git.NoSuchPathError):
+            # Not inside a git repository
+            git_info = {}
+        except ValueError:
+            # Repository without commits yet
             git_info = {}
         d["git"] = git_info
 
