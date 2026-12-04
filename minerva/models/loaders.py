@@ -357,9 +357,15 @@ class FromModel(wrapt.ObjectProxy, LoadableModule):
             The extractor function to be used to extract the desired submodel
             from the loaded model. The default is None, that is, use the module
             as it is loaded from the file.
+
+        Warnings
+        --------
+        Loading a whole model requires unpickling it, which can execute
+        arbitrary code. Only load model files from sources you trust.
         """
 
-        model = torch.load(model_path, map_location="cpu")
+        # torch >= 2.6 defaults to weights_only=True, which rejects full models
+        model = torch.load(model_path, map_location="cpu", weights_only=False)
         super().__init__(model)
         self.__wrapped__ = model
         if extractor is not None:

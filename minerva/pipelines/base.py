@@ -1,11 +1,13 @@
 import copy
 import os
 import platform
+import re
 import sys
 import traceback
 from abc import abstractmethod
 from datetime import datetime
 from functools import cached_property
+from importlib.metadata import distributions
 from pathlib import Path
 from time import time
 from typing import Any, Dict, List, Optional, Union
@@ -13,12 +15,33 @@ from uuid import uuid4
 
 import git
 import lightning as L
-import pkg_resources
 import yaml
 from lightning.pytorch.core.mixins import HyperparametersMixin  # type: ignore
 from lightning.pytorch.utilities import rank_zero_only
 
 from minerva.utils.typing import PathLike
+
+
+def _installed_packages() -> List[str]:
+    """List the packages installed in the current python environment.
+
+    Returns
+    -------
+    List[str]
+        One `name==version` entry per package. If a package is found in more
+        than one `sys.path` entry, only the first one is listed, as it takes
+        precedence over the others on import.
+    """
+    packages = {}
+    for dist in distributions():
+        name = dist.metadata["Name"]
+        if not name:
+            # Skip installations with broken metadata
+            continue
+        # "Foo_Bar", "foo-bar" and "foo.bar" name the same package (PEP 503)
+        key = re.sub(r"[-_.]+", "-", name).lower()
+        packages.setdefault(key, f"{name}=={dist.version}")
+    return list(packages.values())
 
 
 class Pipeline(HyperparametersMixin):
@@ -226,11 +249,8 @@ class Pipeline(HyperparametersMixin):
         d["git"] = git_info
 
         # ---------- Add python information ----------
-        packages = [
-            f"{pkg.project_name}=={pkg.version}" for pkg in pkg_resources.working_set
-        ]
         d["python"] = {
-            "pip_packages": packages,
+            "pip_packages": _installed_packages(),
             "version": sys.version,
             "implementation": sys.implementation.name,
             "cwd": str(Path.cwd()),
